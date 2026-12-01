@@ -7,7 +7,7 @@
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <style>
-:root{--teal:#2AACB8;--teal-mist:#F0FAFB;--coral:#E8967A;--coral-dark:#D4604A;--navy:#0D2137;--slate:#3D5066;--gray:#8A9BAE;--bg:#F4F6F9;--card:#fff;--border:#EEF2F7;--text:#1A2B3C;--green:#2D8A2D;--amber:#E0A800}
+:root{--teal:#2AACB8;--teal-mist:#F0FAFB;--coral:#E8967A;--coral-dark:#D4604A;--navy:#0D2137;--slate:#3D5066;--gray:#8A9BAE;--bg:#F4F6F9;--card:#fff;--border:#EEF2F7;--text:#1A2B3C;--green:#2D8A2D;--amber:#E0A800;--amber-dark:#B8721A}
 *{margin:0;padding:0;box-sizing:border-box}
 body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);display:flex;min-height:100vh;overflow:hidden}
 
@@ -278,6 +278,19 @@ font-size:11.5px;color:#7A5410;line-height:1.6;margin-top:12px}
 .rq-lochips{display:flex;gap:4px;flex-wrap:wrap;margin-top:5px}
 .rq-lodesc{font-size:10.5px;color:var(--text);line-height:1.45;margin-top:5px;
  display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.rq-grp{font-size:9.5px;font-weight:800;letter-spacing:.5px;text-transform:uppercase;
+ display:flex;align-items:center;gap:7px;margin:12px 0 7px}
+.rq-grp:first-child{margin-top:4px}
+.rq-grp .ln{flex:1;height:1px;background:var(--border)}
+.rq-split{display:flex;align-items:baseline;gap:4px;flex-wrap:wrap;font-size:11px;
+ color:var(--gray);margin:3px 0 4px}
+.rq-split b{font-size:15px;font-weight:800}
+.rq-lo.carrier{border-color:#F0DFAE}
+.rq-lo.carrier .rq-loord{color:#7A5410}
+.rq-lo.carrier .rq-loage{color:var(--amber-dark,#B8721A)}
+.rq-lo.untagged{border-color:var(--border)}
+.rq-lo.untagged .rq-loord{color:#4A5A6B}
+.rq-lo.untagged .rq-loage{color:var(--gray)}
 .rq-lofoot{font-size:10px;color:#9A4D33;margin-top:7px}
 .rq3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:12px;align-items:stretch}
 .rq3>.cd{margin-bottom:0;display:flex;flex-direction:column}
@@ -4406,15 +4419,35 @@ function rqTile(l,v,s,color,hot){
 // ═══ LOST ORDER ═══
 // Matched on the request type rather than on wording in the description, so a
 // request only lands here when someone deliberately tagged it Lost Order.
-const RQ_LOST=/^lost\s*order$/i;
+// Three category names, and they are nearly the same words, so each is matched
+// exactly rather than on "lost" plus "order", which would match all of them:
+//   Lost by carrier  -> the carrier lost it, we are chasing a UPS/FedEx claim
+//   Order lost       -> our fault, usually an address change that never applied
+//   Lost Order       -> the original catch-all, kept because live requests still
+//                       carry it and dropping them would hide real orders
+const RQ_LOST_CAR=/carrier/i;
+const RQ_LOST_OURS=/^\s*order\s*lost\s*$/i;
+const RQ_LOST_OLD=/^\s*lost\s*order\s*$/i;
+function rqFault(types){
+  if(types.some(t=>RQ_LOST_CAR.test(t)))return "carrier";
+  if(types.some(t=>RQ_LOST_OURS.test(t)))return "ours";
+  if(types.some(t=>RQ_LOST_OLD.test(t)))return "untagged";
+  return null;
+}
 let rqPage=0;
 function rqLost(open){
-  return open.filter(r=>r.types.some(t=>RQ_LOST.test(t)))
-    .map(r=>({...r,age:r.created?Math.floor((rfToday()-r.created)/864e5):null}))
+  return open.map(r=>({...r,fault:rqFault(r.types),
+      age:r.created?Math.floor((rfToday()-r.created)/864e5):null}))
+    .filter(r=>r.fault)
     .sort((a,b)=>(b.age||0)-(a.age||0));
 }
 const RQ_PRI_TIP="Priority is set by whoever raises the request and is never revisited, so read it as how urgent it felt on day one rather than how it ranks today.";
-const RQ_LOST_TIP="Any request typed Lost Order whose status is not Done. It holds this slot until it is closed, and the panel is not drawn at all once nothing is lost.";
+const RQ_LOST_TIP="Any lost order whose status is not Done, split by whose fault it is.\n\nOur fault is an order we mishandled, usually an address change that never applied. With the carrier is a claim open with UPS or FedEx, which legitimately runs for weeks.\n\nFault not set are older requests still tagged with the original Lost Order category. Retag them in Slack and they move into the right group.\n\nThe panel is not drawn at all once nothing is lost.";
+const RQ_FGRP=[
+  {k:"ours",     label:"Our fault",       col:"var(--coral-dark)"},
+  {k:"carrier",  label:"Lost by carrier", col:"var(--amber-dark)"},
+  {k:"untagged", label:"Fault not set",   col:"var(--gray)"}
+];
 
 function rqSlot(open,pri){
   const card=document.getElementById("rq-pcard"), slot=document.getElementById("rq-slot");
@@ -4430,22 +4463,42 @@ function rqSlot(open,pri){
     slot.innerHTML=priHead+`<div style="margin-top:10px">${priBody()}</div>`;
     return;
   }
-  const oldest=Math.max(...lost.map(r=>r.age||0));
   const fmt=d=>d?d.toLocaleDateString("en-US",{month:"short",day:"numeric"}):"";
-  const lostBody=lost.map(r=>`<div class="rq-lo">
+  // Carrier mentioned in the text, so the chip says who the claim is with.
+  const carrierOf=(r)=>{const m=String(r.desc||"").match(/\b(UPS|FedEx|USPS|DHL)\b/i);
+    return m?m[1].toUpperCase().replace("FEDEX","FedEx"):"";};
+  const item=(r,grp)=>{
+    const c=carrierOf(r);
+    return `<div class="rq-lo ${grp.k}">
       <div class="rq-lotop"><span class="rq-loord">${r.order||"no order id"}</span>
         <span class="rq-loage">${r.age===null?"\u2014":r.age+"d"}</span></div>
       <div class="rq-lometa">raised ${fmt(r.created)}${r.owner?" \u00b7 "+r.owner:""}</div>
       <div class="rq-lochips"><span class="rq-tag rq-${r.priority}">${r.priority}</span>
-        <span class="rq-tag" style="background:var(--bg);color:#6B7C8F">${r.status}</span></div>
+        <span class="rq-tag" style="background:var(--bg);color:#6B7C8F">${r.status}</span>
+        ${c?`<span class="rq-tag" style="background:var(--bg);color:#6B7C8F">${c}</span>`:""}</div>
       ${r.desc?`<div class="rq-lodesc">${r.desc.replace(/</g,"&lt;")}</div>`:""}
-    </div>`).join("")+`<div class="rq-lofoot">Clears itself the moment the status reads Done.</div>`;
+    </div>`;
+  };
+  // Grouped by fault, ours first, because the two are different jobs: an address
+  // error is ours to fix today, a carrier claim is a wait on UPS or FedEx.
+  const groups=RQ_FGRP.map(g=>({...g,rows:lost.filter(r=>r.fault===g.k)}))
+    .filter(g=>g.rows.length);
+  const oldest=Math.max(...lost.map(r=>r.age||0));
+  const lostBody=groups.map(g=>
+    `<div class="rq-grp" style="color:${g.col}">${g.label}<span class="ln"></span>${g.rows.length}</div>`+
+    g.rows.map(r=>item(r,g)).join("")).join("")+
+    `<div class="rq-lofoot">Each clears itself the moment its status reads Done.</div>`;
+  const split=groups.map(g=>
+    `<b style="color:${g.col}">${g.rows.length}</b> ${g.label.toLowerCase()}`).join(
+    `<span style="color:var(--border)">&nbsp;|&nbsp;</span>`);
 
   const panes=[
     {alert:true,head:`<div class="ct"><span class="rq-bang">!</span>Lost Order
        <span class="rq-lcnt">${lost.length}</span>
        <span class="i" data-tip="${RQ_LOST_TIP}">i</span></div>
-       <div class="csb">Oldest open ${oldest} day${oldest===1?"":"s"}</div>`,body:lostBody},
+       <div class="rq-split">${split}</div>
+       <div class="csb" style="margin-bottom:0">Oldest open ${oldest} day${oldest===1?"":"s"}</div>`,
+     body:lostBody},
     {alert:false,head:priHead,body:priBody()}
   ];
   if(rqPage>=panes.length)rqPage=0;
