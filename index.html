@@ -1112,22 +1112,23 @@ const AC={};   // filled from ROSTER below
 // dashboard reads from here: the Active Agents count, who is excluded from
 // the scorecard, who counts toward Time Utilization and the department average.
 //   role   "agent" or "supervisor"  (supervisors are never scored)
-//   active false keeps their history visible but drops them from headcounts
-// To add a joiner: one line here, plus their KPI tab gid in URLS above.
 //   gid    the person's KPI tab id in the CS KPI spreadsheet. Leave "" and the
 //          person still appears everywhere a name is listed, with an empty
 //          KPI tab, so a joiner can be added before their tab exists.
 //   color  used for their ring, bars and chart series.
+// Nobody is marked active or inactive here. Who is on the team is read off the
+// KPI tabs each load: see TENURE below. A tab that stops being filled is a
+// person who left, so a leaver needs no edit to this file.
 const ROSTER=[
-  {name:"Angel Jimenez",   role:"agent",      active:true,  gid:"1581893103", color:"#2AACB8"},
-  {name:"Fatima Soto",     role:"agent",      active:true,  gid:"1501473843", color:"#2D8A2D"},
-  {name:"Manuel Acosta",   role:"agent",      active:true,  gid:"302600419",  color:"#B8721A"},
-  {name:"Breanna McLeary", role:"agent",      active:true,  gid:"119889188",  color:"#C2559E"},
-  {name:"Dan Palacios",    role:"agent",      active:true,  gid:"920318158",  color:"#E0A800"},
-  {name:"Luisa Tona",      role:"supervisor", active:true,  gid:"1521800009", color:"#3B6CE7"},
-  {name:"Ivan Soto",       role:"agent",      active:false, gid:"382540791",  color:"#6C5CE7"},
-  {name:"Vanessa Duran",   role:"agent",      active:false, gid:"1407071428", color:"#E8967A"},
-  {name:"Khamal Tehfeh",   role:"agent",      active:false, gid:"",           color:"#999999"}
+  {name:"Angel Jimenez",   role:"agent",      gid:"1581893103", color:"#2AACB8"},
+  {name:"Fatima Soto",     role:"agent",      gid:"1501473843", color:"#2D8A2D"},
+  {name:"Manuel Acosta",   role:"agent",      gid:"302600419",  color:"#B8721A"},
+  {name:"Breanna McLeary", role:"agent",      gid:"119889188",  color:"#C2559E"},
+  {name:"Dan Palacios",    role:"agent",      gid:"920318158",  color:"#E0A800"},
+  {name:"Luisa Tona",      role:"supervisor", gid:"1521800009", color:"#3B6CE7"},
+  {name:"Ivan Soto",       role:"agent",      gid:"382540791",  color:"#6C5CE7"},
+  {name:"Vanessa Duran",   role:"agent",      gid:"1407071428", color:"#E8967A"},
+  {name:"Khamal Tehfeh",   role:"agent",      gid:"",           color:"#999999"}
 ];
 // The requests tracker exports whoever was added from Slack as a raw member ID
 // and everyone else as an email. One line per person keeps both readable.
@@ -1146,11 +1147,66 @@ const REQ_WHO={
 // Who sits outside CS, so the page can show what is ours to clear.
 const REQ_EXTERNAL=["Divij","Suman","DEV Team","Ops"];
 
-const R_ACTIVE=ROSTER.filter(p=>p.active);
-const R_AGENTS=R_ACTIVE.filter(p=>p.role==="agent").map(p=>p.name);   // scored
-const R_SUPS=R_ACTIVE.filter(p=>p.role==="supervisor").map(p=>p.name);
-const R_TEAM=R_ACTIVE.map(p=>p.name);                                  // everyone working
-const INACTIVE=ROSTER.filter(p=>!p.active).map(p=>p.name);
+// ═══════════════ TENURE ═══════════════
+// Who is on the team comes from the data, not from a flag. A person's tenure
+// runs from their first week of real work to their last, so the week their KPI
+// tab stops being filled is the week they left and their cards stop appearing
+// on their own. Days Worked and Hours/Week are template constants printed on
+// every column whether or not anyone worked, so only these three rows count as
+// evidence of work.
+const TEN_SIG=["Assigned Conversations","Replies Sent","Calls Answered"];
+// One week of slack, so a tab filled a few days late does not read as a
+// departure. Past that, no data means gone.
+const TEN_GRACE=8*864e5;
+const wkT=s=>{const m=String(s||"").match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  return m?new Date(+m[3],+m[1]-1,+m[2]).getTime():NaN;};
+// Recomputed by buildTenure() the moment the KPI tabs land. Until then the
+// whole roster counts, so anything that renders before the fetch resolves has
+// a sane list rather than an empty one.
+let R_ACTIVE=ROSTER.slice();
+let R_AGENTS=R_ACTIVE.filter(p=>p.role==="agent").map(p=>p.name);   // scored
+let R_SUPS=R_ACTIVE.filter(p=>p.role==="supervisor").map(p=>p.name);
+let R_TEAM=R_ACTIVE.map(p=>p.name);                                  // everyone working
+let INACTIVE=[];
+// Reads every KPI tab and works out each person's first and last week of real
+// work, then splits the roster into who is still here and who has left. Called
+// once, as soon as the KPI tabs are parsed.
+function buildTenure(){
+  D.tenure={};D.teamLast=0;
+  for(const n in D.kpi){
+    const k=D.kpi[n];let f=null,l=null;
+    k.dates.forEach((d,i)=>{
+      const live=TEN_SIG.some(m=>{const v=k.kpis[m]?.v[i];
+        return v!==null&&v!==undefined&&!isNaN(v)&&v>0;});
+      if(!live)return;
+      const t=wkT(d);if(isNaN(t))return;
+      if(f===null||t<f)f=t;
+      if(l===null||t>l)l=t;
+    });
+    if(f!==null){D.tenure[n]={first:f,last:l};if(l>D.teamLast)D.teamLast=l;}
+  }
+  // Still here = worked the most recent week anyone worked, give or take the
+  // grace window. No tab, or a tab that went quiet before that, means gone.
+  R_ACTIVE=ROSTER.filter(p=>{const t=D.tenure[p.name];
+    return !!t&&t.last>=D.teamLast-TEN_GRACE;});
+  R_AGENTS=R_ACTIVE.filter(p=>p.role==="agent").map(p=>p.name);
+  R_SUPS=R_ACTIVE.filter(p=>p.role==="supervisor").map(p=>p.name);
+  R_TEAM=R_ACTIVE.map(p=>p.name);
+  INACTIVE=ROSTER.filter(p=>R_ACTIVE.indexOf(p)<0).map(p=>p.name);
+}
+// Was this person on the team in the week shown? Used for the scorecards, so a
+// past week shows the team as it stood then rather than the team as it is now.
+function onTeamAt(name,weekLabel){
+  const t=D.tenure?.[name];if(!t)return false;
+  let w=wkT(weekLabel);
+  // A week nobody has filled in yet falls back to the last one that was, so the
+  // page never goes blank waiting on the sheet.
+  if(isNaN(w)||w>D.teamLast)w=D.teamLast;
+  // Only the newest week gets the grace window, so a tab filled a few days late
+  // does not read as a departure. Settled weeks are taken at face value: no
+  // work logged that week, no card that week.
+  return w>=t.first&&w<=t.last+(w>=D.teamLast?TEN_GRACE:0);
+}
 // Colours and KPI feeds both come off the roster, so a joiner is one line.
 ROSTER.forEach(p=>{AC[p.name]=p.color||"#8A9BAE";});
 const KPI_DOC="2PACX-1vR5zaJ2xszOaHH-nFUXiZ-NcETHcxmuj2IM9ZSxzfCvnSmyhC5wpkGa3kDImEybKFw4lwPRjfC_aTcn";
@@ -1491,7 +1547,7 @@ async function loadAll(){
   // ═══ PARSE COMMISSION OVERVIEW ═══
   // Rows 2-7 = agents, row 8 = totals. Col 0=name, 1=total, 2-6=tiers, 7=ALC, 8=KIT, 9=orders
   for(let i=2;i<=7;i++){const r=commOv[i];if(!r||!r[0])continue;
-    const n=r[0].trim();D.agents.push({name:n,total:pn(r[1]),off:INACTIVE.includes(n),sup:SUPERVISORS.includes(n),
+    const n=r[0].trim();D.agents.push({name:n,total:pn(r[1]),sup:SUPERVISORS.includes(n),
       tiers:{t0:pn(r[2]),t25:pn(r[3]),t30:pn(r[4]),t35:pn(r[5]),t40:pn(r[6])},
       alc:pn(r[7]),kit:pn(r[8]),orders:pn(r[9])});
   }
@@ -1599,6 +1655,8 @@ async function loadAll(){
     }
   }
 
+  buildTenure();
+
   // ═══ PARSE GENERAL DATA (infractions + PTO) ═══
   for(let i=2;i<genData.length;i++){const r=genData[i];
     if(r&&r[0]&&r[1]&&r[0].includes("/"))D.infractions.push({date:r[0],agent:r[1],type:r[2]||"",val:pn(r[3]),comment:r[4]||"",ticket:r[5]||""});
@@ -1671,7 +1729,7 @@ async function loadAll(){
 // ═══ LEADERBOARD ═══
 function renderLB(id){
   const s=[...D.agents].sort((a,b)=>b.total-a.total);const mx=s[0]?.total||1;
-  document.getElementById(id).innerHTML=s.map((a,i)=>`<div class="lr${a.off?' li':''}"><div class="lrk ${i<1?'g':i<2?'s':'d'}">${i+1}</div><div class="ln">${a.name}${a.sup?'<span style="font-size:9px;color:var(--teal);margin-left:4px;font-weight:700">SUP</span>':''}${a.off?'<span style="font-size:9px;color:var(--gray);margin-left:4px">inactive</span>':''}</div><div class="lb"><div class="lf" style="width:${(a.total/mx*100).toFixed(1)}%;background:${AC[a.name]}"></div></div><div class="la">${fmt(a.total)}</div></div>`).join("")+`<div class="lt"><span style="font-size:13px;font-weight:600;color:var(--gray)">Team Total</span><span style="font-size:20px;font-weight:800;color:var(--teal)">${fmt(D.teamTotal||0)}</span></div>`;
+  document.getElementById(id).innerHTML=s.map((a,i)=>{const off=INACTIVE.includes(a.name);return `<div class="lr${off?' li':''}"><div class="lrk ${i<1?'g':i<2?'s':'d'}">${i+1}</div><div class="ln">${a.name}${a.sup?'<span style="font-size:9px;color:var(--teal);margin-left:4px;font-weight:700">SUP</span>':''}${off?'<span style="font-size:9px;color:var(--gray);margin-left:4px">inactive</span>':''}</div><div class="lb"><div class="lf" style="width:${(a.total/mx*100).toFixed(1)}%;background:${AC[a.name]}"></div></div><div class="la">${fmt(a.total)}</div></div>`;}).join("")+`<div class="lt"><span style="font-size:13px;font-weight:600;color:var(--gray)">Team Total</span><span style="font-size:20px;font-weight:800;color:var(--teal)">${fmt(D.teamTotal||0)}</span></div>`;
 }
 
 // ═══ HOME ═══
@@ -2388,9 +2446,13 @@ function buildKPI(){window._k=1;
     const sel=document.getElementById("kpi-ag");
     if(sel&&!sel.options.length){
       const add=(n,lab)=>{const o=document.createElement("option");o.value=n;o.textContent=lab||n;sel.appendChild(o);};
-      ROSTER.filter(p=>p.active).forEach(p=>add(p.name,
+      R_ACTIVE.forEach(p=>add(p.name,
         p.role==="supervisor"?p.name+" (supervisor)":p.name));
-      ROSTER.filter(p=>!p.active).forEach(p=>add(p.name,p.name+" (past)"));
+      ROSTER.filter(p=>INACTIVE.indexOf(p.name)>=0).forEach(p=>{
+        const t=D.tenure?.[p.name];
+        const thru=t?new Date(t.last).toLocaleDateString("en-US",{month:"short",year:"numeric"}):"";
+        add(p.name,p.name+(thru?` (through ${thru})`:" (past)"));
+      });
       // Anyone with a KPI tab who somehow is not on the roster still shows up.
       Object.keys(D.kpi).forEach(n=>{if(![...sel.options].some(o=>o.value===n))add(n);});
     }
@@ -3143,7 +3205,10 @@ function computeScores(weekLabel){
     return Object.keys(D.dialpadAgent[n]).some(w=>inWindow(w)&&D.dialpadAgent[n][w].answered>0);})).size);
   const callExp=teamCalls/phoneHeads/5||12;
 
-  const roster=Object.keys(D.kpi).filter(n=>SUPERVISORS.indexOf(n)<0&&INACTIVE.indexOf(n)<0);
+  // Who gets a card is decided by the week on screen, not by who is here
+  // today: pick an old week and you see the team as it stood that week, and a
+  // leaver's cards disappear by themselves once the weeks move past them.
+  const roster=Object.keys(D.kpi).filter(n=>SUPERVISORS.indexOf(n)<0&&onTeamAt(n,weekLabel));
 
   SC.newcomers=[];
   roster.forEach(n=>{
@@ -4421,17 +4486,18 @@ function rqTile(l,v,s,color,hot){
 // request only lands here when someone deliberately tagged it Lost Order.
 // Three category names, and they are nearly the same words, so each is matched
 // exactly rather than on "lost" plus "order", which would match all of them:
-//   Lost by carrier  -> the carrier lost it, we are chasing a UPS/FedEx claim
-//   Order lost       -> our fault, usually an address change that never applied
-//   Lost Order       -> the original catch-all, kept because live requests still
-//                       carry it and dropping them would hide real orders
+//   Lost by carrier          -> a claim open with UPS or FedEx
+//   Order lost / Lost Order  -> our fault; the original category means the same
+//                               thing, so both land in the same group
+// Anything else containing "lost" falls to a third group rather than vanishing,
+// so a renamed category shows up instead of silently emptying the alert.
 const RQ_LOST_CAR=/carrier/i;
-const RQ_LOST_OURS=/^\s*order\s*lost\s*$/i;
-const RQ_LOST_OLD=/^\s*lost\s*order\s*$/i;
+const RQ_LOST_OURS=/^\s*(order\s*lost|lost\s*order)\s*$/i;
+const RQ_LOST_ANY=/\blost\b/i;
 function rqFault(types){
   if(types.some(t=>RQ_LOST_CAR.test(t)))return "carrier";
   if(types.some(t=>RQ_LOST_OURS.test(t)))return "ours";
-  if(types.some(t=>RQ_LOST_OLD.test(t)))return "untagged";
+  if(types.some(t=>RQ_LOST_ANY.test(t)))return "untagged";
   return null;
 }
 let rqPage=0;
@@ -4442,11 +4508,11 @@ function rqLost(open){
     .sort((a,b)=>(b.age||0)-(a.age||0));
 }
 const RQ_PRI_TIP="Priority is set by whoever raises the request and is never revisited, so read it as how urgent it felt on day one rather than how it ranks today.";
-const RQ_LOST_TIP="Any lost order whose status is not Done, split by whose fault it is.\n\nOur fault is an order we mishandled, usually an address change that never applied. With the carrier is a claim open with UPS or FedEx, which legitimately runs for weeks.\n\nFault not set are older requests still tagged with the original Lost Order category. Retag them in Slack and they move into the right group.\n\nThe panel is not drawn at all once nothing is lost.";
+const RQ_LOST_TIP="Any lost order whose status is not Done, split by whose fault it is.\n\nOur fault is an order we mishandled, usually an address change that never applied. With the carrier is a claim open with UPS or FedEx, which legitimately runs for weeks.\n\nThe original Lost Order category means our fault, so it counts in the first group. Uncategorised only appears if a lost request carries some other type name.\n\nThe panel is not drawn at all once nothing is lost.";
 const RQ_FGRP=[
   {k:"ours",     label:"Our fault",       col:"var(--coral-dark)"},
   {k:"carrier",  label:"Lost by carrier", col:"var(--amber-dark)"},
-  {k:"untagged", label:"Fault not set",   col:"var(--gray)"}
+  {k:"untagged", label:"Uncategorised",   col:"var(--gray)"}
 ];
 
 function rqSlot(open,pri){
