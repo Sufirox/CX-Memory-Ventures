@@ -426,6 +426,50 @@ padding:8px 0;border-bottom:1px solid #F6F8FA;font-size:12px}
 .rf-cat .cbf{display:block;height:100%;border-radius:4px}
 .rf-cat .cv{text-align:right;font-weight:700;font-size:11.5px}
 .rf-cat .cc{text-align:right;font-size:11px;color:var(--gray)}
+/* Pending queue broken down by refund reason. Own prefix so the global
+   .ln / .lb / .nm rules elsewhere cannot reach in and resize these. */
+.pqc-hint{font-size:10.5px;color:var(--gray);line-height:1.55;margin-bottom:10px}
+.pqc-srt{display:inline-flex;border:1px solid var(--border);border-radius:7px;overflow:hidden;
+ margin-bottom:10px;background:#fff}
+.pqc-srt button{border:0;background:none;font:inherit;font-size:10.5px;font-weight:700;
+ color:var(--gray);padding:4px 10px;cursor:pointer;border-right:1px solid var(--border)}
+.pqc-srt button:last-child{border-right:0}
+.pqc-srt button.on{background:var(--teal-mist);color:#15606B}
+.pqc-hd,.pqc-r{display:grid;grid-template-columns:18px 1fr 140px 90px 62px 52px;gap:10px;
+ align-items:center}
+.pqc-hd{font-size:9.5px;font-weight:800;letter-spacing:.5px;text-transform:uppercase;
+ color:var(--gray);padding:0 3px 6px}
+.pqc-hd span:nth-child(n+4){text-align:right}
+.pqc-wrap{border-top:1px solid var(--border)}
+.pqc-r{padding:9px 3px;border-bottom:1px solid var(--border);cursor:pointer}
+.pqc-r:hover{background:#FAFCFD}
+.pqc-r .tw{font-size:9px;color:var(--gray);transition:transform .18s;text-align:center}
+.pqc-r.open .tw{transform:rotate(90deg)}
+.pqc-nm{font-size:12.5px;font-weight:600;min-width:0}
+.pqc-nm .c{color:var(--gray);font-weight:500;margin-left:6px;font-size:11px}
+.pqc-b{height:8px;background:var(--bg);border-radius:4px;overflow:hidden}
+.pqc-b i{display:block;height:100%;border-radius:4px;background:var(--teal)}
+.pqc-amt{text-align:right;font-weight:800;font-size:12.5px;font-variant-numeric:tabular-nums}
+.pqc-avg{text-align:right;font-size:11px;color:var(--gray);font-variant-numeric:tabular-nums}
+.pqc-old{text-align:right;font-size:11.5px;font-weight:700;font-variant-numeric:tabular-nums}
+.pqc-old.hot{color:var(--coral-dark)}
+.pqc-mix{display:flex;height:3px;border-radius:2px;overflow:hidden;margin-top:4px;width:112px}
+.pqc-mix i{display:block;height:100%}
+.pqc-sub{display:none;padding:2px 3px 11px 28px;border-bottom:1px solid var(--border);
+ background:#FBFDFE}
+.pqc-r.open+.pqc-sub{display:block}
+.pqc-i{display:grid;grid-template-columns:1fr 62px 72px 38px;gap:8px;font-size:11px;padding:4px 0;
+ border-bottom:1px solid #F3F6F9;align-items:center}
+.pqc-i:last-child{border-bottom:0}
+.pqc-i .o{font-family:ui-monospace,Menlo,monospace;font-size:10.5px;color:var(--navy);font-weight:600}
+.pqc-i .w{color:var(--gray);font-size:10px}
+.pqc-i .a{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
+.pqc-i .g{text-align:right;font-size:10.5px;color:var(--gray);font-variant-numeric:tabular-nums}
+.pqc-i .g.hot{color:var(--coral-dark);font-weight:700}
+.pqc-dup{display:inline-block;font-size:8.5px;font-weight:800;padding:1px 6px;border-radius:9px;
+ background:#FFF4E6;color:#B8721A;margin-left:6px;vertical-align:1px}
+.pqc-dup.sm{font-size:8px;padding:0 5px;margin-left:5px}
+.inline-hd .fn{margin-left:auto;font-size:10.5px;color:var(--gray);font-weight:500}
 .pq-ts{font-size:10.5px;color:var(--gray);margin:0 0 10px;line-height:1.5}
 .pq-leg{display:flex;gap:12px;flex-wrap:wrap;font-size:10px;color:var(--gray);margin-top:8px;align-items:center}
 .pq-leg span{display:flex;gap:5px;align-items:center}
@@ -944,6 +988,11 @@ height:auto;background:none;border-radius:0;overflow:visible;line-height:1.5}
         </div>
       </div>
     </div>
+    <div class="inline-fold" id="pq-cat-wrap">
+      <div class="inline-hd"><span class="a2">&#9654;</span> Show the queue by refund reason
+        <span class="fn" id="pq-cat-n"></span></div>
+      <div class="inline-body" id="pq-cat-body"></div>
+    </div>
     <div class="inline-fold" id="pend-more">
       <div class="inline-hd"><span class="a2">&#9654;</span> Show priority breakdown and the full queue</div>
       <div class="inline-body" id="pend-body"></div>
@@ -1435,7 +1484,11 @@ async function loadAll(){
     const r=pendRef[i];
     if(!r||!r[0]||!String(r[0]).trim())continue;
     const raw=String(r[7]||"").trim();
-    const clean=raw.replace(/[$,]/g,"").trim();
+    // Some people type the amount with a decimal comma: 69,96 means $69.96, not
+    // $6,996.00. A comma followed by exactly two digits, with no other comma and
+    // no period anywhere, is a decimal separator; anything else is thousands.
+    const bare=raw.replace(/[$\s]/g,"");
+    const clean=/^-?\d{1,3},\d{2}$/.test(bare)?bare.replace(",","."):bare.replace(/,/g,"");
     const amt=(clean!==""&&!isNaN(parseFloat(clean))&&/^-?[\d.]+$/.test(clean))?parseFloat(clean):null;
     D.pending.push({
       handled:String(r[0]).trim().toUpperCase()==="TRUE",
@@ -5231,6 +5284,82 @@ function pqDays(dateStr){
   const d=new Date(+m[3],+m[1]-1,+m[2]);
   return Math.floor((rfToday()-d)/864e5);
 }
+// ═══ PENDING QUEUE BY REFUND REASON ═══
+// A ledger rather than a count list: the reason that fills the queue is not
+// always the one holding the money, so both are on the row and either can
+// order it. Clicking a reason opens the orders inside it, oldest first.
+// Orders are named by their order id, never by the customer.
+const PQC_PRI=[["High","#D4604A"],["Medium","#B8721A"],["Low","#C3CDD8"],["(not set)","#E3E9EF"]];
+let pqcSort="amt", pqcOpen=null;
+function pqCats(){
+  const body=document.getElementById("pq-cat-body");
+  const note=document.getElementById("pq-cat-n");
+  if(!body)return;
+  const all=(D.pending||[]).filter(x=>!x.handled);
+  if(!all.length){body.innerHTML=`<div class="pqc-hint">Nothing pending.</div>`;
+    if(note)note.textContent="";return;}
+
+  // An order id sitting on two pending rows is usually a double submission, so
+  // it is flagged rather than silently added up twice.
+  const seen={};all.forEach(x=>{const o=(x.order||"").trim();if(o)seen[o]=(seen[o]||0)+1;});
+  const isDup=x=>{const o=(x.order||"").trim();return !!(o&&seen[o]>1);};
+
+  const cats={};
+  all.forEach(x=>{
+    const k=x.reason||"(no reason given)";
+    const c=cats[k]=cats[k]||{k,n:0,amt:0,old:0,dup:0,pri:{},items:[]};
+    c.n++;c.amt+=(x.amount||0);
+    const a=pqDays(x.date);if(a!==null&&a>c.old)c.old=a;
+    const p=PQ_ORDER.indexOf(x.priority)>=0?x.priority:"(not set)";
+    c.pri[p]=(c.pri[p]||0)+1;
+    if(isDup(x))c.dup++;
+    c.items.push({...x,age:a,dup:isDup(x)});
+  });
+  const list=Object.values(cats).sort((a,b)=>pqcSort==="amt"?b.amt-a.amt:b.n-a.n);
+  list.forEach(c=>c.items.sort((a,b)=>(b.age||0)-(a.age||0)));
+  const mx=Math.max(1,...list.map(c=>pqcSort==="amt"?c.amt:c.n));
+  const totDup=all.filter(isDup).length;
+  if(note)note.innerHTML=`${list.length} reason${list.length===1?"":"s"}`+
+    (totDup?` &middot; <span style="color:var(--amber-dark);font-weight:700">${totDup} on a repeated order</span>`:"");
+
+  const mix=(c)=>`<div class="pqc-mix">`+PQC_PRI.map(([p,col])=>{const v=c.pri[p]||0;
+    return v?`<i style="width:${v/c.n*100}%;background:${col}" title="${v} ${p}"></i>`:"";}).join("")+`</div>`;
+
+  body.innerHTML=`
+    <div class="pqc-hint">Each reason opens to the orders inside it, oldest first. The strip under a
+      name is its priority mix, red to grey.</div>
+    <div class="pqc-srt" id="pqc-srt">
+      <button data-s="amt" class="${pqcSort==="amt"?"on":""}">by money</button>
+      <button data-s="n" class="${pqcSort==="n"?"on":""}">by volume</button></div>
+    <div class="pqc-hd"><span></span><span>Reason</span>
+      <span>${pqcSort==="amt"?"share of money":"share of volume"}</span>
+      <span>Total</span><span>Average</span><span>Oldest</span></div>
+    <div class="pqc-wrap">${list.map(c=>{
+      const val=pqcSort==="amt"?c.amt:c.n, op=pqcOpen===c.k;
+      return `<div class="pqc-r${op?" open":""}" data-k="${c.k.replace(/"/g,"&quot;")}">
+        <span class="tw">&#9654;</span>
+        <span class="pqc-nm">${c.k}<span class="c">${c.n}&times;</span>${c.dup?
+          `<span class="pqc-dup" title="${c.dup} of these sit on an order id that appears on another pending row">${c.dup} dup</span>`:""}${mix(c)}</span>
+        <span class="pqc-b"><i style="width:${Math.max(1.2,val/mx*100).toFixed(1)}%"></i></span>
+        <span class="pqc-amt">${fmt(c.amt)}</span>
+        <span class="pqc-avg">${fk(c.amt/c.n)}</span>
+        <span class="pqc-old${c.old>21?" hot":""}">${c.old}d</span></div>
+      <div class="pqc-sub">${c.items.map(i=>`<div class="pqc-i">
+        <span><span class="o">${i.order||"no order id"}</span>
+          <span class="w">${i.member}${i.brand&&i.brand!=="ScanCafe"?" &middot; "+i.brand:""}</span>${
+          i.dup?`<span class="pqc-dup sm" title="this order id is on another pending row too">dup</span>`:""}</span>
+        <span><span class="pq-pill pq-${(PQ_ORDER.indexOf(i.priority)>=0?i.priority:"(not set)").replace(/\W/g,"")}">${i.priority}</span></span>
+        <span class="a">${i.amount!==null?fmt(i.amount):`<span style="color:var(--gray);font-style:italic">review</span>`}</span>
+        <span class="g${i.age!==null&&i.age>21?" hot":""}">${i.age===null?"—":i.age+"d"}</span>
+        </div>`).join("")}</div>`;}).join("")}</div>`;
+
+  const srt=document.getElementById("pqc-srt");
+  if(srt)srt.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;
+    pqcSort=b.dataset.s;pqCats();});
+  body.querySelectorAll(".pqc-r").forEach(r=>r.addEventListener("click",()=>{
+    pqcOpen=(pqcOpen===r.dataset.k)?null:r.dataset.k;pqCats();}));
+}
+
 // ═══ PENDING REFUNDS, INTAKE TREND ═══
 // Deliberately not a received-against-processed chart. The form has a Resolved
 // checkbox and no resolution date, so throughput per week does not exist in
@@ -5317,6 +5446,7 @@ function renderPending(){
   const days=total/PQ_CAP;
 
   pqTrend();
+  pqCats();
 
   const noBrand=all.filter(x=>x.brand==="(not set)").length;
   if(sub)sub.textContent=`${all.length} request${all.length===1?"":"s"} submitted and not yet processed`+
