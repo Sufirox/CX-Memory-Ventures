@@ -470,6 +470,22 @@ padding:8px 0;border-bottom:1px solid #F6F8FA;font-size:12px}
  background:#FFF4E6;color:#B8721A;margin-left:6px;vertical-align:1px}
 .pqc-dup.sm{font-size:8px;padding:0 5px;margin-left:5px}
 .inline-hd .fn{margin-left:auto;font-size:10.5px;color:var(--gray);font-weight:500}
+.pq-rg{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-bottom:11px}
+.pq-rb{display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden;
+ background:#fff}
+.pq-rb button{border:0;background:none;font:inherit;font-size:11px;font-weight:700;color:var(--gray);
+ padding:5px 11px;cursor:pointer;border-right:1px solid var(--border)}
+.pq-rb button:last-child{border-right:0}
+.pq-rb button:hover{color:var(--teal)}
+.pq-rb button.on{background:var(--navy);color:#fff}
+.pq-rg .bk{font-size:10px;color:var(--gray)}
+.pq-sl{display:flex;gap:26px;flex-wrap:wrap;margin-bottom:11px;padding-bottom:11px;
+ border-bottom:1px solid var(--border)}
+.pq-sl .s .l{font-size:9.5px;font-weight:800;letter-spacing:.5px;text-transform:uppercase;
+ color:var(--gray)}
+.pq-sl .s .v{font-size:19px;font-weight:800;letter-spacing:-.4px;margin-top:2px}
+.pq-sl .s .d{font-size:10px;color:var(--gray);margin-top:1px}
+.pq-sl .up{color:var(--coral-dark)}.pq-sl .dn{color:var(--green)}
 .pq-ts{font-size:10.5px;color:var(--gray);margin:0 0 10px;line-height:1.5}
 .pq-leg{display:flex;gap:12px;flex-wrap:wrap;font-size:10px;color:var(--gray);margin-top:8px;align-items:center}
 .pq-leg span{display:flex;gap:5px;align-items:center}
@@ -975,16 +991,28 @@ height:auto;background:none;border-radius:0;overflow:visible;line-height:1.5}
     <div class="csb" style="margin:2px 0 13px" id="pend-sub"></div>
     <div id="pend-tiles"></div>
     <div class="inline-fold" id="pq-trend-wrap">
-      <div class="inline-hd"><span class="a2">&#9654;</span> Show received against cleared, by intake week</div>
+      <div class="inline-hd"><span class="a2">&#9654;</span> Show entries received and the pending pile
+        <span class="fn" id="pq-tr-n"></span></div>
       <div class="inline-body">
-        <div class="pq-ts">Each bar is the week a request came in, split into the part now cleared
-          and the part still pending. Pale bars arrived in the last 14 days and are too recent to judge.
-          <span class="i" data-tip="The form records no resolution date, so this cannot show work done per week. It shows how each intake week has fared since.">i</span></div>
-        <div class="cw" style="height:150px"><canvas id="ch-pq"></canvas></div>
+        <div class="pq-ts">Bars are the requests that came in. The line is how many were still open at
+          the end of each one, worked out from when each request arrived and the date its box was ticked.
+          <span class="i d" data-tip="Open at a date = everything received by then, less everything resolved by then.&#10;A resolved row with no date counts as resolved from the day it arrived, so the&#10;line is exact today and understated for the stretch before the dates begin.">i</span></div>
+        <div class="pq-rg">
+          <span class="pq-rb" id="pq-rg">
+            <button data-r="14">2 weeks</button>
+            <button data-r="30" class="on">1 month</button>
+            <button data-r="90">3 months</button>
+            <button data-r="180">6 months</button>
+            <button data-r="ytd">YTD</button>
+          </span>
+          <span class="bk" id="pq-bk"></span>
+        </div>
+        <div class="pq-sl" id="pq-sl"></div>
+        <div class="cw" style="height:168px"><canvas id="ch-pq"></canvas></div>
         <div class="pq-leg">
-          <span><i class="sw" style="background:var(--green)"></i>cleared</span>
-          <span><i class="sw" style="background:var(--coral)"></i>still pending</span>
-          <span><i class="swl" style="background:#0D2137"></i>share cleared</span>
+          <span><i class="sw" style="background:#9FD6DC"></i>received</span>
+          <span><i class="swl" style="background:#0D2137"></i>still open at that point</span>
+          <span style="margin-left:auto" id="pq-cov"></span>
         </div>
       </div>
     </div>
@@ -1478,6 +1506,15 @@ async function loadAll(){
   }
 
   // ═══ PARSE PENDING REFUND REQUESTS ═══
+  // Reads a Date Resolved cell. Returns a Date, or null for an empty cell and
+  // for the legacy notes ("In queue", "Chargeback") still sitting in column M.
+  function pqStamp(v){
+    const m=String(v||"").trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+    if(!m)return null;
+    let y=+m[3];if(y<100)y+=2000;
+    const d=new Date(y,+m[1]-1,+m[2]);
+    return isNaN(d)?null:d;
+  }
   // A=Handled TRUE/FALSE, B=form timestamp, C=date of request, D=company, E=team member,
   // F=order id, G=email, H=amount, I=reason, J=description, K=priority
   for(let i=1;i<pendRef.length;i++){
@@ -1503,7 +1540,11 @@ async function loadAll(){
       amount:amt, rawAmount:raw,
       reason:String(r[8]||"").trim()||"(no reason given)",
       note:String(r[9]||"").trim(),
-      priority:String(r[10]||"").trim()||"(not set)"
+      priority:String(r[10]||"").trim()||"(not set)",
+      // M, "Date Resolved", stamped by the sheet's onEdit when the box is
+      // ticked. A handful of rows still hold old free text there, so anything
+      // that is not a date is read as no date rather than as a bad one.
+      resolved:pqStamp(r[12])
     });
   }
 
@@ -5360,14 +5401,19 @@ function pqCats(){
     pqcOpen=(pqcOpen===r.dataset.k)?null:r.dataset.k;pqCats();}));
 }
 
-// ═══ PENDING REFUNDS, INTAKE TREND ═══
-// Deliberately not a received-against-processed chart. The form has a Resolved
-// checkbox and no resolution date, so throughput per week does not exist in
-// this data. What does exist is how each intake week has fared since, which is
-// what this shows: bars split cleared against still pending, line is the share
-// cleared. Adding a "Resolved date" column to the form would make true
-// throughput measurable from that day on.
-let pqChart=null;
+// ═══ PENDING REFUNDS: INTAKE AND THE PENDING PILE ═══
+// Two questions in one chart. Bars answer how many came in. The line answers
+// how many were still open at that moment, which only became possible once the
+// sheet started stamping a Date Resolved when the box is ticked.
+//
+//   open(D) = received on or before D  −  resolved on or before D
+//
+// A resolved row with no date is treated as resolved the day it arrived. That
+// keeps the line exact at today's end (it lands on the real pending count) and
+// understates it for the stretch before the stamps begin, which is flagged on
+// the chart rather than hidden.
+let pqChart=null, pqRange=30;
+const PQ_DAY=864e5;
 function pqTrend(){
   const el=document.getElementById("ch-pq");
   const wrap=document.getElementById("pq-trend-wrap");
@@ -5375,56 +5421,136 @@ function pqTrend(){
   // Chart.js measures its container, and a collapsed fold has no height, so a
   // chart built while hidden comes back flat. Build it on first open instead.
   if(!wrap.classList.contains("open"))return;
+
+  const day=d=>new Date(d.getFullYear(),d.getMonth(),d.getDate());
   const rows=(D.pending||[]).map(x=>{
     const m=String(x.stamp||"").match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
     if(!m)return null;
     let y=+m[3]; if(y<100)y+=2000;
-    return {d:new Date(y,+m[1]-1,+m[2]),res:!!x.handled};
-  }).filter(Boolean).sort((a,b)=>a.d-b.d);
+    return {in:new Date(y,+m[1]-1,+m[2]),res:!!x.handled,out:x.resolved?day(x.resolved):null};
+  }).filter(Boolean).sort((a,b)=>a.in-b.in);
   if(rows.length<4){wrap.style.display="none";return;}
 
-  const wk={};
+  const LAST=day(rows[rows.length-1].in), FIRST=day(rows[0].in);
+  const today=day(rfToday());
+  const END=today>LAST?today:LAST;
+  const span=pqRange==="ytd"
+    ? Math.round((END-new Date(END.getFullYear(),0,1))/PQ_DAY)+1 : +pqRange;
+  const start=pqRange==="ytd"?new Date(END.getFullYear(),0,1):new Date(END-(span-1)*PQ_DAY);
+  const bk=pqRange==="ytd"?"month":span<=31?"day":span<=190?"week":"month";
+  const sunday=d=>{const x=new Date(d);x.setDate(x.getDate()-x.getDay());return day(x);};
+  const key=d=>bk==="day"?day(d):bk==="week"?sunday(d):new Date(d.getFullYear(),d.getMonth(),1);
+  const lab=d=>bk==="month"?d.toLocaleDateString("en-US",{month:"short"})
+                           :(d.getMonth()+1)+"/"+d.getDate();
+
+  // Every bucket in the window, so a quiet stretch reads as a gap not a skip.
+  const buckets=[];let cur=key(start);
+  while(cur<=END){
+    buckets.push(new Date(cur));
+    const n=new Date(cur);
+    if(bk==="day")n.setDate(n.getDate()+1);
+    else if(bk==="week")n.setDate(n.getDate()+7);
+    else n.setMonth(n.getMonth()+1);
+    cur=n;
+  }
+  const idx={};buckets.forEach((b,i)=>idx[+b]=i);
+  const recv=buckets.map(()=>0);
   rows.forEach(r=>{
-    const s=new Date(r.d.getFullYear(),r.d.getMonth(),r.d.getDate());
-    s.setDate(s.getDate()-s.getDay());           // Sunday start, like Front
-    const k=s.getTime();
-    const e=wk[k]||(wk[k]={d:s,recv:0,res:0});
-    e.recv++; if(r.res)e.res++;
+    if(r.in<start||r.in>END)return;
+    const i=idx[+key(r.in)];if(i!==undefined)recv[i]++;
   });
-  const W=Object.values(wk).sort((a,b)=>a.d-b.d).slice(-20);
-  // The newest two intake weeks have not had time to clear, so they are drawn
-  // pale rather than read as a collapse in performance.
-  const RECENT=2;
-  const lab=d=>(d.getMonth()+1)+"/"+d.getDate();
+
+  // The pile at the close of each bucket, from the whole history not just the
+  // window, otherwise the line would restart from zero on every range change.
+  const edge=buckets.map((b,i)=>{
+    const nx=buckets[i+1];
+    return nx?new Date(nx-PQ_DAY):END;
+  });
+  const openAt=(d)=>{
+    let n=0;
+    for(const r of rows){
+      if(r.in>d)continue;
+      if(!r.res){n++;continue;}
+      if(r.out&&r.out>d)n++;          // resolved, but not yet at this date
+    }
+    return n;
+  };
+  const line=edge.map(openAt);
+
+  const tot=recv.reduce((a,b)=>a+b,0);
+  const pStart=new Date(start-span*PQ_DAY), pEnd=new Date(start-PQ_DAY);
+  const prev=rows.filter(r=>r.in>=pStart&&r.in<=pEnd).length;
+  const pct=prev?Math.round((tot-prev)/prev*100):null;
+  const effStart=start<FIRST?FIRST:start;
+  const eff=Math.round((END-effStart)/PQ_DAY)+1;
+  const nowOpen=line[line.length-1];
+
+  // How much of the history actually carries a stamp.
+  const resolved=rows.filter(r=>r.res).length;
+  const dated=rows.filter(r=>r.res&&r.out).length;
+  const firstStamp=rows.filter(r=>r.out).map(r=>+r.out).sort((a,b)=>a-b)[0]||null;
+
+  const bkEl=document.getElementById("pq-bk");
+  if(bkEl)bkEl.textContent=`one bar per ${bk} \u00b7 `+
+    start.toLocaleDateString("en-US",{month:"short",day:"numeric"})+" to "+
+    END.toLocaleDateString("en-US",{month:"short",day:"numeric"});
+  const nEl=document.getElementById("pq-tr-n");
+  if(nEl)nEl.textContent=`${tot} received \u00b7 ${nowOpen} still open`;
+  const covEl=document.getElementById("pq-cov");
+  if(covEl)covEl.innerHTML=dated?
+    (dated<resolved?`<span style="color:var(--amber-dark)">${dated} of ${resolved} resolved rows carry a date</span>`:"")
+    :`<span style="color:var(--amber-dark)">no resolution dates recorded yet, so the line is cumulative unresolved intake</span>`;
+  const sl=document.getElementById("pq-sl");
+  if(sl)sl.innerHTML=`
+    <div class="s"><div class="l">Received</div><div class="v">${tot}</div>
+      <div class="d">${pqRange==="ytd"?"this year":"last "+span+" days"}</div></div>
+    <div class="s"><div class="l">Per week</div><div class="v">${(tot/eff*7).toFixed(1)}</div>
+      <div class="d">over ${eff} day${eff===1?"":"s"} of history</div></div>
+    <div class="s"><div class="l">Against the period before</div>
+      <div class="v ${pct===null?"":pct>0?"up":"dn"}">${pct===null?"\u2014":(pct>0?"+":"")+pct+"%"}</div>
+      <div class="d">${prev} in the ${span} days before</div></div>
+    <div class="s"><div class="l">Open now</div><div class="v">${nowOpen}</div>
+      <div class="d">${line[0]} at the start of the range</div></div>`;
+
+  // Before the first stamp the line can only be a floor, so it is drawn dashed.
+  const solidFrom=firstStamp?edge.findIndex(d=>+d>=firstStamp):edge.length;
   if(pqChart)pqChart.destroy();
   pqChart=new Chart(el,{
-    data:{labels:W.map(w=>lab(w.d)),datasets:[
-      {type:"bar",label:"Cleared",data:W.map(w=>w.res),backgroundColor:"#2D8A2D",
-       stack:"a",borderRadius:{bottomLeft:3,bottomRight:3},borderSkipped:false,
-       barPercentage:.68,categoryPercentage:.84,order:2,yAxisID:"y"},
-      {type:"bar",label:"Still pending",data:W.map(w=>w.recv-w.res),
-       backgroundColor:W.map((w,i)=>i>=W.length-RECENT?"rgba(232,150,122,.45)":"#E8967A"),
-       stack:"a",borderRadius:{topLeft:3,topRight:3},borderSkipped:false,
-       barPercentage:.68,categoryPercentage:.84,order:3,yAxisID:"y"},
-      {type:"line",label:"Share cleared",data:W.map(w=>w.recv?w.res/w.recv*100:null),
-       borderColor:"#0D2137",backgroundColor:"#0D2137",borderWidth:2,
-       pointRadius:2.5,pointHoverRadius:6,tension:.25,order:1,yAxisID:"y1"}]},
+    data:{labels:buckets.map(lab),datasets:[
+      {type:"bar",label:"Received",data:recv,backgroundColor:"#9FD6DC",
+       borderRadius:3,borderSkipped:false,barPercentage:.7,categoryPercentage:.86,
+       order:2,yAxisID:"y"},
+      {type:"line",label:"Still open",data:line,borderColor:"#0D2137",
+       backgroundColor:"#0D2137",borderWidth:2,pointRadius:bk==="day"?0:2.5,
+       pointHoverRadius:6,tension:.25,order:1,yAxisID:"y1",
+       segment:{borderDash:c=>c.p1DataIndex<solidFrom?[4,3]:undefined}}]},
     options:{maintainAspectRatio:false,interaction:{mode:"index",intersect:false},
       plugins:{legend:{display:false},tooltip:{backgroundColor:"#0D2137",padding:9,cornerRadius:6,
         boxWidth:8,boxHeight:8,boxPadding:4,titleFont:{size:11,weight:"700"},bodyFont:{size:11},
         callbacks:{
-          title:i=>"Week of "+lab(W[i[0].dataIndex].d),
-          label:c=>c.dataset.label==="Share cleared"
-            ? "Share cleared: "+Math.round(c.parsed.y)+"%"
-            : c.dataset.label+": "+c.parsed.y,
-          afterBody:i=>(W.length-1-i[0].dataIndex)<RECENT?["too recent to judge"]:[]}}},
+          title:i=>(bk==="day"?"":bk==="week"?"Week of ":"")+lab(buckets[i[0].dataIndex]),
+          label:c=>c.dataset.label==="Received"
+            ? c.parsed.y+" received"
+            : c.parsed.y+" still open at the close",
+          afterBody:i=>i[0].dataIndex<solidFrom?["before resolution dates were kept"]:[]}}},
       scales:{
-        x:{stacked:true,grid:{color:"#EDF1F5",drawTicks:false},border:{display:false},
-           ticks:{padding:4,maxRotation:0,autoSkipPadding:10}},
-        y:{stacked:true,beginAtZero:true,grid:{color:"#EDF1F5",drawTicks:false},
-           border:{display:false},ticks:{padding:4}},
-        y1:{position:"right",min:0,max:100,grid:{display:false},border:{display:false},
-            ticks:{padding:4,callback:v=>v+"%",color:"#0D2137"}}}}});
+        x:{grid:{color:"#EDF1F5",drawTicks:false},border:{display:false},
+           ticks:{padding:4,maxRotation:0,autoSkipPadding:12}},
+        y:{beginAtZero:true,grid:{color:"#EDF1F5",drawTicks:false},
+           border:{display:false},ticks:{padding:4,precision:0}},
+        y1:{position:"right",beginAtZero:true,grid:{display:false},border:{display:false},
+            ticks:{padding:4,precision:0,color:"#0D2137"}}}}});
+
+  const rg=document.getElementById("pq-rg");
+  if(rg&&!rg.dataset.wired){
+    rg.dataset.wired="1";
+    rg.addEventListener("click",ev=>{
+      const b=ev.target.closest("button");if(!b)return;
+      [...rg.children].forEach(x=>x.classList.toggle("on",x===b));
+      pqRange=b.dataset.r==="ytd"?"ytd":+b.dataset.r;
+      pqTrend();
+    });
+  }
 }
 
 function renderPending(){
