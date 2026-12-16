@@ -1522,7 +1522,7 @@ async function loadAll(){
 
   // ═══ PARSE PENDING REFUND REQUESTS ═══
   // Reads a Date Resolved cell. Returns a Date, or null for an empty cell and
-  // for the legacy notes ("In queue", "Chargeback") still sitting in column M.
+  // for any free text that may have been typed into it.
   function pqStamp(v){
     const m=String(v||"").trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
     if(!m)return null;
@@ -1531,7 +1531,21 @@ async function loadAll(){
     return isNaN(d)?null:d;
   }
   // A=Handled TRUE/FALSE, B=form timestamp, C=date of request, D=company, E=team member,
-  // F=order id, G=email, H=amount, I=reason, J=description, K=priority
+  // F=order id, G=email, H=amount, I=reason, J=description, K=priority.
+  // Those eleven come from the form itself and do not move.
+  //
+  // The hand-added columns after them have shifted twice in a week as columns
+  // were inserted and deleted around them, each time silently pointing the
+  // dashboard at the wrong data. So they are found by their header text
+  // instead of by position, and a rename is reported rather than guessed at.
+  const pqHdr=(pendRef[0]||[]).map(h=>String(h||"").trim().toLowerCase());
+  const pqCol=(name,fallback)=>{
+    const i=pqHdr.indexOf(name.toLowerCase());
+    if(i<0&&pendRef.length)console.warn(`pending refunds: no "${name}" column, using ${fallback}`);
+    return i<0?fallback:i;
+  };
+  const C_SUB=pqCol("Refund Reason",12);      // sub reason, subscriptions only
+  const C_DONE=pqCol("Date Resolved",13);     // stamped by the sheet's onEdit
   for(let i=1;i<pendRef.length;i++){
     const r=pendRef[i];
     if(!r||!r[0]||!String(r[0]).trim())continue;
@@ -1556,13 +1570,11 @@ async function loadAll(){
       reason:String(r[8]||"").trim()||"(no reason given)",
       note:String(r[9]||"").trim(),
       priority:String(r[10]||"").trim()||"(not set)",
-      // N, "Refund Reason": a sub reason, used only on subscription
-      // cancellations. Blank everywhere else.
-      subReason:String(r[13]||"").trim(),
-      // P, "Date Resolved", stamped by the sheet's onEdit when the box is
-      // ticked. It sat in M until Dec 2026, when two columns were inserted
-      // ahead of it. Anything that is not a date reads as no date.
-      resolved:pqStamp(r[15])
+      // Both found by header, see above. The sub reason is blank outside
+      // subscription cancellations, and anything in Date Resolved that is not
+      // a date reads as no date rather than as a bad one.
+      subReason:String(r[C_SUB]||"").trim(),
+      resolved:pqStamp(r[C_DONE])
     });
   }
 
