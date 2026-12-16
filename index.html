@@ -466,6 +466,21 @@ padding:8px 0;border-bottom:1px solid #F6F8FA;font-size:12px}
 .pqc-i .a{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
 .pqc-i .g{text-align:right;font-size:10.5px;color:var(--gray);font-variant-numeric:tabular-nums}
 .pqc-i .g.hot{color:var(--coral-dark);font-weight:700}
+/* Sub reason child rows. Same grid as the parent so the columns line up, but
+   lighter in every way so the hierarchy reads at a glance. */
+.pqc-s{display:grid;grid-template-columns:18px 1fr 140px 90px 62px 52px;gap:10px;
+ align-items:center;padding:5px 3px;border-bottom:1px solid #F5F8FA;background:#FCFDFE}
+.pqc-snm{font-size:11.5px;color:#4A5C70;padding-left:14px;position:relative;min-width:0}
+.pqc-snm:before{content:"";position:absolute;left:3px;top:50%;width:6px;height:1px;
+ background:#CBD5DF}
+.pqc-snm.dim{color:var(--gray);font-style:italic}
+.pqc-snm .c{color:var(--gray);margin-left:6px;font-size:10.5px}
+.pqc-sb{height:5px;background:var(--bg);border-radius:3px;overflow:hidden}
+.pqc-sb i{display:block;height:100%;border-radius:3px;background:#9FD6DC}
+.pqc-samt{text-align:right;font-weight:600;font-size:11.5px;font-variant-numeric:tabular-nums;
+ color:#4A5C70}
+.pqc-sold{text-align:right;font-size:10.5px;color:var(--gray);font-variant-numeric:tabular-nums}
+.pqc-sold.hot{color:var(--coral-dark)}
 .pqc-dup{display:inline-block;font-size:8.5px;font-weight:800;padding:1px 6px;border-radius:9px;
  background:#FFF4E6;color:#B8721A;margin-left:6px;vertical-align:1px}
 .pqc-dup.sm{font-size:8px;padding:0 5px;margin-left:5px}
@@ -1541,10 +1556,13 @@ async function loadAll(){
       reason:String(r[8]||"").trim()||"(no reason given)",
       note:String(r[9]||"").trim(),
       priority:String(r[10]||"").trim()||"(not set)",
-      // M, "Date Resolved", stamped by the sheet's onEdit when the box is
-      // ticked. A handful of rows still hold old free text there, so anything
-      // that is not a date is read as no date rather than as a bad one.
-      resolved:pqStamp(r[12])
+      // N, "Refund Reason": a sub reason, used only on subscription
+      // cancellations. Blank everywhere else.
+      subReason:String(r[13]||"").trim(),
+      // P, "Date Resolved", stamped by the sheet's onEdit when the box is
+      // ticked. It sat in M until Dec 2026, when two columns were inserted
+      // ahead of it. Anything that is not a date reads as no date.
+      resolved:pqStamp(r[15])
     });
   }
 
@@ -5348,16 +5366,26 @@ function pqCats(){
   const cats={};
   all.forEach(x=>{
     const k=x.reason||"(no reason given)";
-    const c=cats[k]=cats[k]||{k,n:0,amt:0,old:0,dup:0,pri:{},items:[]};
+    const c=cats[k]=cats[k]||{k,n:0,amt:0,old:0,dup:0,noSub:0,pri:{},sub:{},items:[]};
     c.n++;c.amt+=(x.amount||0);
     const a=pqDays(x.date);if(a!==null&&a>c.old)c.old=a;
     const p=PQ_ORDER.indexOf(x.priority)>=0?x.priority:"(not set)";
     c.pri[p]=(c.pri[p]||0)+1;
     if(isDup(x))c.dup++;
+    // The sub reason from column N. Only subscription cancellations carry one,
+    // so a category with none simply gets no child rows.
+    if(x.subReason){
+      const s=c.sub[x.subReason]=c.sub[x.subReason]||{k:x.subReason,n:0,amt:0,old:0};
+      s.n++;s.amt+=(x.amount||0);
+      if(a!==null&&a>s.old)s.old=a;
+    }else c.noSub++;
     c.items.push({...x,age:a,dup:isDup(x)});
   });
   const list=Object.values(cats).sort((a,b)=>pqcSort==="amt"?b.amt-a.amt:b.n-a.n);
-  list.forEach(c=>c.items.sort((a,b)=>(b.age||0)-(a.age||0)));
+  list.forEach(c=>{
+    c.items.sort((a,b)=>(b.age||0)-(a.age||0));
+    c.subs=Object.values(c.sub).sort((a,b)=>pqcSort==="amt"?b.amt-a.amt:b.n-a.n);
+  });
   const mx=Math.max(1,...list.map(c=>pqcSort==="amt"?c.amt:c.n));
   const totDup=all.filter(isDup).length;
   if(note)note.innerHTML=`${list.length} reason${list.length===1?"":"s"}`+
@@ -5368,7 +5396,8 @@ function pqCats(){
 
   body.innerHTML=`
     <div class="pqc-hint">Each reason opens to the orders inside it, oldest first. The strip under a
-      name is its priority mix, red to grey.</div>
+      name is its priority mix, red to grey. Indented rows are the sub reason from the form, and their
+      bars are a share of their own parent, not of the whole queue.</div>
     <div class="pqc-srt" id="pqc-srt">
       <button data-s="amt" class="${pqcSort==="amt"?"on":""}">by money</button>
       <button data-s="n" class="${pqcSort==="n"?"on":""}">by volume</button></div>
@@ -5385,9 +5414,22 @@ function pqCats(){
         <span class="pqc-amt">${fmt(c.amt)}</span>
         <span class="pqc-avg">${fk(c.amt/c.n)}</span>
         <span class="pqc-old${c.old>21?" hot":""}">${c.old}d</span></div>
+      ${c.subs.length?c.subs.map(sb=>{
+        const sval=pqcSort==="amt"?sb.amt/c.amt:sb.n/c.n;
+        return `<div class="pqc-s">
+          <span></span>
+          <span class="pqc-snm">${sb.k}<span class="c">${sb.n}&times;</span></span>
+          <span class="pqc-sb"><i style="width:${Math.max(1.5,sval*100).toFixed(1)}%"></i></span>
+          <span class="pqc-samt">${fmt(sb.amt)}</span>
+          <span class="pqc-avg">${fk(sb.amt/sb.n)}</span>
+          <span class="pqc-sold${sb.old>21?" hot":""}">${sb.old}d</span></div>`;}).join("")
+        +(c.noSub?`<div class="pqc-s"><span></span>
+          <span class="pqc-snm dim">not categorised<span class="c">${c.noSub}&times;</span></span>
+          <span></span><span></span><span></span><span></span></div>`:""):""}
       <div class="pqc-sub">${c.items.map(i=>`<div class="pqc-i">
         <span><span class="o">${i.order||"no order id"}</span>
-          <span class="w">${i.member}${i.brand&&i.brand!=="ScanCafe"?" &middot; "+i.brand:""}</span>${
+          <span class="w">${i.member}${i.brand&&i.brand!=="ScanCafe"?" &middot; "+i.brand:""}${
+            i.subReason?" &middot; "+i.subReason:""}</span>${
           i.dup?`<span class="pqc-dup sm" title="this order id is on another pending row too">dup</span>`:""}</span>
         <span><span class="pq-pill pq-${(PQ_ORDER.indexOf(i.priority)>=0?i.priority:"(not set)").replace(/\W/g,"")}">${i.priority}</span></span>
         <span class="a">${i.amount!==null?fmt(i.amount):`<span style="color:var(--gray);font-style:italic">review</span>`}</span>
